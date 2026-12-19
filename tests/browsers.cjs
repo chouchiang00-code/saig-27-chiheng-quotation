@@ -225,6 +225,36 @@ async function test(name,fn){await fn();console.log('PASS '+ ++n+'  '+name);}
    await click('.ledger summary');await has('.foot-row','—');
    const csv=fs.readFileSync(await grab('ledgercsv'),'utf8');assert.ok(csv.includes('无法计算'));
  });
+ await test('票面净差与明细正负分开显示，排序后仍按原始组合处理',async()=>{
+   await reset();await has('.net-value','+¥1,871.28');await has('.relative','17.68%');
+   await has('.legend','+2,583.60');await has('.legend','-712.32');
+   await run('ledger');assert.equal(await q('.ledger').evaluate(e=>e.open),true);
+   await click('.impact-sort');await has('.issues tbody tr','重复');
+   await run('repair');await has('#modal','B02 / M05');await run('confirm');
+   await has('.net-value','−¥513.72');await has('.heading','票面已调减 2,385.00 元');
+   await has('.issues tbody tr','漏项');await click('.impact-sort');await has('.issues tbody tr','尺寸');
+   await tab('quotes');await cell('declared',-1,'total').fill('8000.00');
+   await has('.mismatch','票面与明细不符');await has('.net-value','−¥2,583.62');
+   await has('.legend','+198.60');await has('.legend','-712.32');
+   await cell('quotes',0,'total').fill('');await has('.line-state','明细金额待修正');
+   assert.equal(await page.locator('.segments').count(),0);
+ });
+ await test('多字段同一组合不重复计入，四语手机排序与定位',async()=>{
+   await reset();await tab('quotes');await cell('quotes',1,'qty').fill('9');await run('check');
+   await has('.issues','已计入同组');await has('.legend','+2,583.60');
+   assert.equal(await page.locator('.issues .impact').count(),5);
+   for(const code of ['en','ja','zh-TW','zh-CN']){
+     await page.selectOption('#language',code);
+     for(const width of [360,390,768,1280]){
+       await page.setViewportSize({width,height:844});
+       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
+         [...document.querySelectorAll('.summary,.summary div,.heading .actions')].every(e=>e.scrollWidth<=e.clientWidth+1)),code+' '+width);
+     }
+   }
+   await page.setViewportSize({width:390,height:844});await click('.mobile-sort');
+   await has('.issues tbody tr','重复');await run('locate');
+   assert.ok(await cell('quotes',5,'sku').evaluate(e=>e===document.activeElement));
+ });
  assert.deepEqual(pageErrors,[]);assert.deepEqual(foreign,[]);
  console.log('浏览器内置界面资源 edge: / chrome: '+browserUI+' 次，单独计数');
  console.log('合计 '+n+' 组浏览器回归通过，外部请求 '+foreign.length+'，页面错误 '+pageErrors.length);

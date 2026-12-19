@@ -1,6 +1,24 @@
 /* 简体中文为键，依次为繁體中文、English、日本語。仅翻译界面和内置样例。 */
 (function(root){
 const strings={
+ "报价对照与差额": ["報價對照與差額","Quote comparison and variances","見積比較と差額"],
+ "票面含税净差": ["票面含稅淨差","Net variance incl. tax","記載額の税込差額"],
+ "票面高于应算": ["票面高於應算","Above estimate","計算額を上回る"],
+ "票面低于应算": ["票面低於應算","Below estimate","計算額を下回る"],
+ "明细差额构成": ["明細差額構成","Line variances","明細差額の内訳"],
+ "应算未税": ["應算未稅","Net estimate","計算額（税抜）"],
+ "金额影响优先": ["金額影響優先","Largest first","差額が大きい順"],
+ "恢复原序": ["恢復原序","Reset order","元に戻す"],
+ "差额明细": ["差額明細","Breakdown","差額明細"],
+ "多报合计": ["多報合計","Overquoted","過大分"],
+ "少报合计": ["少報合計","Underquoted","過小分"],
+ "各项含税金额均相符": ["各項含稅金額均相符","All line totals match","全項目の税込金額が一致"],
+ "票面与明细不符": ["票面與明細不符","Declared and line totals differ","記載額と明細合計が不一致"],
+ "已计入同组": ["已計入同組","Counted above","同グループで計上済み"],
+ "按含税差额绝对值从大到小排序": ["按含稅差額絕對值從大到小排序","Sort by largest absolute tax-inclusive variance","税込差額の絶対値が大きい順に並べる"],
+ "恢复原有顺序": ["恢復原有順序","Restore original order","元の順序に戻す"],
+ "票面已调减 {0} 元": ["票面已調減 {0} 元","Declared total reduced by CNY {0}","記載額を {0} 元減額"],
+ "票面已调增 {0} 元": ["票面已調增 {0} 元","Declared total raised by CNY {0}","記載額を {0} 元増額"],
  "尺衡": [
   "尺衡",
   "ChiHeng",

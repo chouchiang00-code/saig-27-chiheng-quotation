@@ -20,7 +20,7 @@
   const undo=[], modal=$('#modal'), notice=$('#notice');
   let data=clone(S.review), before=null, source='review', tab='detail', a=E.audit(data);
   let opened=new Set([2]), search='', dirty=false, notifyTimer, activeInput=null;
-  let dialogAction=null, showBefore=false;
+  let dialogAction=null, showBefore=false, byImpact=false;
   const button=(action,label,ico='',type='outline',attrs='')=>
     `<button class="${type}" data-action="${action}" ${attrs}>${ico?icon(ico,16):''}${label}</button>`;
   const tool=(action,title,ico,attrs='')=>button(action,'',ico,'icon-button',`title="${h(title)}" aria-label="${h(title)}" ${attrs}`);
@@ -28,6 +28,49 @@
   const moneySigned=v=>(v>0n?'+':'')+money(v);
   const deltaText=(value,expected)=>value==null||expected==null?'—':moneySigned(value-expected);
   const impactLabel=value=>value==null?t("待核实"):value===0n?'0.00':moneySigned(value);
+  const abs=v=>v<0n?-v:v;
+  // 金额与百分比均按整数分计算，仅在绘制条形图时缩放。
+  const proportion=(value,total)=>total?Number((value*10000n+total/2n)/total)/100:0;
+  function comparisonHTML(hasBill) {
+    const delta=hasBill&&a.sums&&a.declared!=null?a.declared-a.sums.total:null;
+    const lead=a.errors.length?t("请补充清单依据"):!hasBill?t("尚未生成原单"):delta==null?t("请检查票面金额")
+      :delta>0n?t("票面高于应算"):delta<0n?t("票面低于应算"):t("票面与应算相同");
+    const state=a.errors.length?t("待补充"):!hasBill?t("可生成"):a.ok?t("已核对"):t("{0} 处待核",a.issues.length);
+    const jump=a.errors.length?'data-action="tab" data-tab="basis"':!hasBill?'data-action="generate"':'data-action="check"';
+    const percentage=delta&&a.sums.total?((abs(delta)*10000n+a.sums.total/2n)/a.sums.total):null;
+    return `<div class="variance">
+      <div class="caption">${t("票面含税净差")}
+        <button class="jump-state ${a.ok?'balanced':''}" ${jump}>${state}${icon('right',13)}</button>
+      </div>
+      <div class="net-value"><span>${delta<0n?'−':delta>0n?'+':''}${L.currency()}</span>${delta==null?'—':money(abs(delta))}</div>
+      <div class="relative">${lead}${percentage!=null?' <b>'+(percentage?money(percentage):'&lt;0.01')+'%</b>':''}</div>
+    </div>`;
+  }
+  // 明细合计可能与票面不符。仅按点位与物料汇总，不重复累计联动差异。
+  function distributionHTML(hasBill) {
+    const valid=hasBill&&a.ledger&&a.quoteTotal!=null;
+    let over=0n,under=0n;
+    if(valid) for (const {delta} of a.ledger.values()) {
+      if(delta>0n)over+=delta;
+      if(delta<0n)under-=delta;
+    }
+    const share=proportion(over,over+under);
+    const message=a.errors.length?t("请补充清单依据"):!hasBill?t("尚未生成原单"):!valid?t("明细金额待修正"):t("各项含税金额均相符");
+    const line=`<div class="distribution-title"><b>${t("明细差额构成")}</b>
+      ${hasBill&&a.ledger?button('ledger',t("差额明细")+icon('right',14),'','text-link'):''}</div>`;
+    const mismatch=valid&&a.declared!=null&&a.quoteTotal!==a.declared;
+    return `<div class="distribution">${line}${over||under?`
+      <svg class="segments" width="100%" height="9" viewBox="0 0 100 9" preserveAspectRatio="none" aria-hidden="true">
+        <rect width="${share}" height="9" class="over"/>
+        <rect x="${share}" width="${100-share}" height="9" class="under"/>
+      </svg>
+      <div class="legend">
+        <div><span class="over">${t("多报合计")}</span><b>${moneySigned(over)}</b></div>
+        <div><span class="under">${t("少报合计")}</span><b>${moneySigned(-under)}</b></div>
+      </div>`:`<div class="line-state">${icon(valid?'circle':'info',19)}${message}</div>`}
+      ${mismatch?`<div class="mismatch">${icon('warn',15)}${t("票面与明细不符")}</div>`:''}
+    </div>`;
+  }
   const fmtRate=()=>a.rate==null?t("待修正"):E.clean(a.rate,2)+'%';
   const table=(cols,rows,cls='')=>`<div class="table-scroll"><table class="${cls}"><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
   function toast(message,bad=false) {
@@ -48,25 +91,21 @@
     $('#source').textContent=source==='import'?t("本地导入"):source==='blank'?t("自建项目"):t("模拟数据");
     $('#undo').disabled=!undo.length;
     const hasBill=data.quotes.length||data.declared.total||data.declared.upper;
-    const detail=a.errors.length?t("请补充清单依据"):!hasBill?t("尚未生成原单"):a.declared==null?t("请检查票面金额"):a.declared===a.sums.total?t("票面与应算相同"):t("相差 {0} 元",moneySigned(a.declared-a.sums.total));
-    const summaryStatus=a.errors.length?t("待补充"):!hasBill?t("可生成"):a.ok?t("已核对"):t("{0} 处待核",a.issues.length);
-    $('#summary').classList.toggle('large-amount',a.sums?.total>=100000000000n||a.declared>=100000000000n);
+    $('#summary').classList.toggle('large-amount',a.sums?.total>=1000000000n||a.declared>=1000000000n||a.quoteTotal>=1000000000n);
     $('#summary').innerHTML=`
-      <div class="grand"><div class="caption">${t("应算含税合计")} <small>${t("（元）")}</small></div>
-        <div class="total"><span>${L.currency()}</span>${money(a.sums?.total)}</div>
+      ${comparisonHTML(hasBill)}
+      <div class="totals">
+        <div class="comparison"><div class="caption">${before?t("当前票面合计"):t("原单票面合计")}</div>
+          <strong><span>${L.currency()}</span> ${money(a.declared)}</strong></div>
+        <div class="grand"><div class="caption">${t("应算含税合计")}</div>
+          <strong class="total"><span>${L.currency()}</span> ${money(a.sums?.total)}</strong></div>
+        <div class="math">
+          <span>${t("应算未税")} <b>${money(a.sums?.net)}</b></span> +
+          <span>${t("税额")} <button class="rate" data-action="settings" title="${t("修改税率")}" aria-label="${t("修改税率")}">${fmtRate()} ${icon('edit',12)}</button> <b>${money(a.sums?.tax)}</b></span>
+        </div>
         <div class="caps">${a.upper?t("人民币大写")+'　'+a.upper:t("请先完善清单依据与项目设置")}</div>
       </div>
-      <div class="math">
-        <div><div class="caption">${t("未税金额")}</div><strong>${L.currency()} ${money(a.sums?.net)}</strong></div>
-        <span class="math-plus">+</span>
-        <div><div class="caption">${t("税额")}
-          <button class="rate" data-action="settings" title="${t("修改税率")}" aria-label="${t("修改税率")}">${fmtRate()} ${icon('edit',12)}</button>
-        </div><strong>${L.currency()} ${money(a.sums?.tax)}</strong></div>
-      </div>
-      <div class="comparison">
-        <div class="caption">${before?t("当前票面合计"):t("原单票面合计")}<button class="jump-state ${a.ok?'balanced':''}" data-action="${a.errors.length?'tab':!hasBill?'generate':'check'}" ${a.errors.length?'data-tab="basis"':''}>${summaryStatus}${icon('right',13)}</button></div>
-        <strong>${L.currency()} ${money(a.declared)}</strong><div class="caps">${detail}</div>
-      </div>`;
+      ${distributionHTML(hasBill)}`;
     $('#tabs').innerHTML=Object.entries(names).map(([k,name])=>`<button data-action="tab" data-tab="${k}" class="${tab===k?'active':''}" aria-pressed="${tab===k}">${icon(tabIcon[k],17)}<span>${t(name)}</span>${k==='review'?(a.errors.length?pill(t("待补"),'warn'):a.ok?pill(t("通过"),'ok'):pill(a.issues.length,'warn')):''}</button>`).join('');
   }
   function errorsHTML() {
@@ -202,17 +241,26 @@
       <div class="below"><div>${icon('info',16)}<span>${t("以上按点位需求和标准价目计算。点击任意明细查看计价过程。")}</span></div>${button('tab',t("修改清单依据")+' '+icon('arrow',15),'','text-link','data-tab="basis"')}</div>`;
   }
   function issuesHTML(audit,readonly=false) {
-    const seen=new Set();
-    return table([t("类型"),t("位置与字段"),t("原值"),t("应有值"),t("差额（原减应）"),t("判定依据与修正建议"),...(readonly?[]:[t("操作")])],audit.issues.map((x,i)=>{
+    const seen=new Set(),rows=audit.issues.map((x,i)=>{
+      const key=E.key(x),item=x.sheet==='declared'?null:audit.ledger.get(key);
+      return {x,i,key,item,magnitude:item?.delta==null?-1n:abs(item.delta)};
+    });
+    const peak=rows.reduce((max,r)=>r.magnitude>max?r.magnitude:max,0n);
+    if(byImpact&&!readonly) rows.sort((r,s)=>r.magnitude===s.magnitude?0:r.magnitude>s.magnitude?-1:1);
+    const sortTitle=byImpact?t("恢复原有顺序"):t("按含税差额绝对值从大到小排序");
+    const heading=readonly?t("含税差额"):button('sort-impact',t("含税差额")+icon(byImpact?'down':'sort',15),'','impact-sort',`title="${sortTitle}" aria-label="${sortTitle}" aria-pressed="${byImpact}"`);
+    return table([t("类型"),t("位置与字段"),t("原值"),t("应有值"),heading,t("判定依据与修正建议"),...(readonly?[]:[t("操作")])],rows.map(({x,i,key,item,magnitude})=>{
       const ref=[x.spot,x.sku].filter(Boolean).map(h).join(' / ')||t("整单");
-      const k=E.key(x),item=x.sheet==='declared'?null:audit.ledger.get(k);
       const repeated=["重复","漏项","多报","合计"].includes(x.kind)&&item?.delta!=null&&x.diff.replace('−','-')===impactLabel(item.delta)+' 元';
       const z=L.issue(x,builtin(),audit.ledger);
-      const impact=item&&!seen.has(k)&&!repeated?'<small class="item-impact">'+ t("本项含税差 {0}",impactLabel(item.delta))+'</small>':'';
-      seen.add(k);
-      return `<tr><td>${pill(h(z.kind),'warn')}</td>
+      const tone=item?.delta>0n?'over':item?.delta<0n?'under':'neutral';
+      const bar=magnitude>0n?`<svg class="impact-bar" width="100%" height="4" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="${proportion(magnitude,peak)}" height="4"/></svg>`:'';
+      const impact=!item?'—':seen.has(key)?`<small>${t("已计入同组")}</small>`:`<div class="impact ${tone}"><b>${impactLabel(item.delta)}</b>${bar}</div>`;
+      if(item) seen.add(key);
+      return `<tr data-issue="${i}"><td>${pill(h(z.kind),tone==='under'?'credit':'warn')}</td>
         <td><b>${ref}</b><small>${h(z.where)} · ${h(z.label)}</small></td>
-        <td>${h(z.actual)}</td><td class="target">${h(z.expected)}</td><td>${h(z.diff)}${impact}</td>
+        <td>${h(z.actual)}${!repeated&&z.diff!=='—'?`<small>${h(z.diff)}</small>`:''}</td>
+        <td class="target">${h(z.expected)}</td><td>${impact}</td>
         <td><span>${h(z.reason)}</span><small>${h(z.advice)}</small>${x.effects.length?'<details><summary>'+t("联动影响")+'</summary><small>'+h(z.effects.join(L.separator()))+'</small></details>':''}</td>
         ${readonly?'':'<td><div class="issue-actions">'+button('locate',t("定位"),'','text-link','data-i="'+i+'"')+button('repair',t("处理"),'right','small-action','data-i="'+i+'"')+'</div></td>'}</tr>`;
     }).join(''),'issues');
@@ -234,7 +282,9 @@
   function reviewHTML() {
     if (a.errors.length) return empty(t("先完善核算依据"),t("为防止误判，依据有误时暂停核对。"),button('tab',t("返回点位与价格"),'layers','primary','data-tab="basis"'));
     const old=before?E.audit(before):null;
-    const banner=old ? `<div class="history-line">${icon('history',18)}<span>${t("已保留首次修正前的报价与核对结果")}</span>${button('history',showBefore?t("收起修正前记录"):t("查看修正前记录"),'','text-link')}${button('save-before',t("导出原单"),'download','text-link')}</div>`:'';
+    const adjusted=old?.declared!=null&&a.declared!=null?old.declared-a.declared:0n;
+    const movement=adjusted?`<b>${t(adjusted>0n?"票面已调减 {0} 元":"票面已调增 {0} 元",money(abs(adjusted)))}</b>`:'';
+    const banner=old ? `<div class="history-line">${icon('history',18)}${movement}<span>${t("已保留首次修正前的报价与核对结果")}</span>${button('history',showBefore?t("收起修正前记录"):t("查看修正前记录"),'','text-link')}${button('save-before',t("导出原单"),'download','text-link')}</div>`:'';
     const historyTable=old&&showBefore?`<section class="history">${titleBlock(t("修正前的核对记录"),t("当时应算 ¥{0}，原单票面 ¥{1}，共 {2} 处差异。",money(old.sums.total),money(old.declared),old.issues.length),button('restore-before',t("恢复此记录"),'history'))}${old.issues.length?issuesHTML(old,true):'<p>'+t("核对通过。")+'</p>'}</section>`:'';
     if (a.ok) {
       const proof=old?`<div class="proof"><div><span>${t("修正前 · 票面合计")}</span><strong>${L.currency()} ${money(old.declared)}</strong><small>${t("{0} 处差异",old.issues.length)}</small></div>${icon('arrow',22)}<div><span>${t("当前 · 票面合计")}</span><strong>${L.currency()} ${money(a.declared)}</strong><small>${t("{0} 处差异",0)}</small></div></div>`:'';
@@ -247,9 +297,9 @@
         ${[[t("点位与物料"),t("{0} 个点位，{1} 条需求均已匹配",new Set(a.lines.map(r=>r.spot)).size,a.lines.length)],[t("单价与税额"),t("未税 ¥{0}，税额 ¥{1}",money(a.sums.net),money(a.sums.tax))],[t("票面大小写"),h(a.upper)]].map(([k,v])=>`<div>${icon('circle',19)}<div><b>${k}</b><span>${v}</span></div></div>`).join('')}
       </div>${ledgerHTML()}${banner}${historyTable}`;
     }
-    const delta=a.declared==null?t("票面金额待修正"):a.declared===a.sums.total?t("票面与应算一致"):a.declared>a.sums.total?t("票面比应算多 ¥{0}",money(a.declared-a.sums.total)):t("票面比应算少 ¥{0}",money(a.sums.total-a.declared));
     const rowsSum=a.quoteTotal==null?t("明细金额待修正"):t("原单逐行合计 ¥{0}",money(a.quoteTotal));
-    return `${titleBlock(t("发现 {0} 处差异",'<em>'+a.issues.length+'</em>'),[rowsSum,t("票面 ¥{0}",money(a.declared)),delta,t("联动影响不重复计数")].join('　·　'),
+    return `${titleBlock(t("发现 {0} 处差异",'<em>'+a.issues.length+'</em>'),[rowsSum,t("联动影响不重复计数"),movement].filter(Boolean).join('　·　'),
+      button('sort-impact',t(byImpact?"恢复原序":"金额影响优先"),'sort','mobile-sort text-link')+
       button('download',t("导出清单"),'download','outline','data-type="review"')+button('generate',t("按依据修正"),'checkfile','primary'),'audit')}
       ${issuesHTML(a)}
       <div class="below"><div>${icon('info',16)}<span>${t("「定位」查看原值。「处理」预览本项改动，确认后生效。每个组合只列一次含税差。")}</span></div>
@@ -439,6 +489,31 @@
     switch(d.action) {
       case 'tab': switchTab(d.tab); break;
       case 'check': switchTab('review'); break;
+      case 'ledger': {
+        if (tab!=='review') switchTab('review');
+        const ledger=$('.ledger');
+        if (ledger) {
+          ledger.open=true;
+          ledger.querySelector('summary').focus({preventScroll:true});
+          ledger.scrollIntoView({block:'start'});
+        }
+        break;
+      }
+      case 'sort-impact': {
+        const grid=$('#panel .issues').parentElement;
+        const openRows=new Set([...grid.querySelectorAll('details[open]')].map(node=>node.closest('tr').dataset.issue));
+        const mobile=$('.mobile-sort');
+        const left=grid.scrollLeft;
+        byImpact=!byImpact;
+        mobile.innerHTML=icon('sort',16)+t(byImpact?"恢复原序":"金额影响优先");
+        grid.outerHTML=issuesHTML(a);
+        labelTables();
+        const current=$('#panel .issues');
+        current.parentElement.scrollLeft=left;
+        current.querySelectorAll('details').forEach(node=>node.open=openRows.has(node.closest('tr').dataset.issue));
+        (mobile.offsetWidth?mobile:current.querySelector('.impact-sort')).focus({preventScroll:true});
+        break;
+      }
       case 'settings': projectDialog(); break;
       case 'rules': displayHelp(true); break;
       case 'help': displayHelp(false); break;
